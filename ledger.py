@@ -1,57 +1,44 @@
-"""The only place that writes to the journal."""
-
-
-def post_entry(con, entry_date, memo, lines, bill_id=None, reverses_entry_id=None):
-    """Post one journal entry and return its id.
-
-    lines is a list of (account_code, debit_cents, credit_cents).
-    It does not commit. The caller decides when to save.
-    """
-    debits = sum(line[1] for line in lines)
-    credits = sum(line[2] for line in lines)
+def post_entry(con, entry_date, memo, lines, reverses_entry_id=None):
+    """The only way into the journal. lines is a list of (account, debit, credit)."""
+    debits = 0
+    credits = 0
+    for account, debit, credit in lines:
+        debits += debit
+        credits += credit
     if debits != credits or debits <= 0:
-        raise ValueError(f"entry does not balance: debits {debits}, credits {credits}")
+        raise ValueError("entry does not balance")
 
-    entry = con.execute(
-        "INSERT INTO journal_entries (entry_date, memo, bill_id, reverses_entry_id) VALUES (?, ?, ?, ?)",
-        (entry_date, memo, bill_id, reverses_entry_id),
-    )
-    for account_code, debit_cents, credit_cents in lines:
+    entry_id = con.execute(
+        "INSERT INTO journal_entries (entry_date, memo, reverses_entry_id) VALUES (?, ?, ?)",
+        (entry_date, memo, reverses_entry_id),
+    ).lastrowid
+    for account, debit, credit in lines:
         con.execute(
-            "INSERT INTO journal_lines (entry_id, account_code, debit_cents, credit_cents) VALUES (?, ?, ?, ?)",
-            (entry.lastrowid, account_code, debit_cents, credit_cents),
+            "INSERT INTO journal_lines (entry_id, account_code, debit_cents, credit_cents)"
+            " VALUES (?, ?, ?, ?)",
+            (entry_id, account, debit, credit),
         )
-    return entry.lastrowid
+    return entry_id
 
 
 def trial_balance(con, on_date):
-    """Every account's balance from all lines dated on or before on_date ('2026-09-30')."""
-    rows = con.execute(
-        """
-        SELECT a.code, a.name,
-               COALESCE(SUM(l.debit_cents), 0) AS debits,
-               COALESCE(SUM(l.credit_cents), 0) AS credits
-        FROM accounts a
-        LEFT JOIN journal_lines l ON l.account_code = a.code
-             AND l.entry_id IN (SELECT id FROM journal_entries WHERE entry_date <= ?)
-        GROUP BY a.code
-        ORDER BY a.code
-        """,
-        (on_date,),
-    ).fetchall()
-
-    accounts = []
-    for row in rows:
-        net = row["debits"] - row["credits"]  # above zero is a debit balance
-        accounts.append({
-            "code": row["code"],
-            "name": row["name"],
-            "debit_cents": max(net, 0),
-            "credit_cents": max(-net, 0),
-        })
-    return {
-        "date": on_date,
-        "accounts": accounts,
-        "total_debits_cents": sum(a["debit_cents"] for a in accounts),
-        "total_credits_cents": sum(a["credit_cents"] for a in accounts),
-    }
+    """Each account's balance from every line dated on or before on_date."""
+    result = {"accounts": [], "total_debits_cents": 0, "total_credits_cents": 0}
+    for account in con.execute("SELECT * FROM accounts ORDER BY code").fetchall():
+        net = con.execute(
+            "SELECT COALESCE(SUM(debit_cents - credit_cents), 0) FROM journal_lines"
+            " JOIN journal_entries ON journal_entries.id = journal_lines.entry_id"
+            " WHERE account_code = ? AND entry_date <= ?",
+            (account["code"], on_date),
+        ).fetchone()[0]
+        debit = 0
+        credit = 0
+        if net > 0:
+            debit = net
+        else:
+            credit = -net
+        result["accounts"].append({"code": account["code"], "name": account["name"],
+                                   "debit_cents": debit, "credit_cents": credit})
+        result["total_debits_cents"] += debit
+        result["total_credits_cents"] += credit
+    return result

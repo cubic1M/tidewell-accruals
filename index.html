@@ -100,7 +100,7 @@ async function refresh() {
   const proposals = await getJson(`/periods/${PERIOD}/accruals?as_of=${asOf()}`);
   const posted = await getJson("/accruals");
 
-  fill("proposals", ["Vendor", "Status", "Amount", "Math", "Reason", "Messages", "Bills", ""],
+  fill("proposals", ["Vendor", "Status", "Amount", "Reason", "Messages", "Bills", ""],
     proposals.map(p => {
       let action = "";
       if (posted.some(a => a.vendor_id === p.vendor_id && a.period === PERIOD)) {
@@ -111,7 +111,7 @@ async function refresh() {
         action.onclick = () => run(() => approve(p.vendor_id));
       }
       const amount = p.amount_cents === null ? "" : dollars(p.amount_cents);
-      return [p.vendor, p.status, amount, p.math, p.detail,
+      return [p.vendor, p.status, amount, p.detail,
               p.message_ids.join(", "), p.bill_ids.join(", "), action];
     }));
 
