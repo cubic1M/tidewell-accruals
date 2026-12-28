@@ -1,0 +1,4 @@
+.venv/
+__pycache__/
+accruals.db
+.DS_Store
