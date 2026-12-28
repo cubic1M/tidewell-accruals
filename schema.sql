@@ -40,11 +40,13 @@ CREATE TABLE messages (
 );
 
 -- One journal entry has two or more lines.
+-- A reversal stores the id of the entry it reverses.
 CREATE TABLE journal_entries (
-    id         INTEGER PRIMARY KEY,
-    entry_date TEXT NOT NULL,
-    memo       TEXT NOT NULL,
-    bill_id    TEXT REFERENCES bills(id)
+    id                INTEGER PRIMARY KEY,
+    entry_date        TEXT NOT NULL,
+    memo              TEXT NOT NULL,
+    bill_id           TEXT REFERENCES bills(id),
+    reverses_entry_id INTEGER REFERENCES journal_entries(id)
 );
 
 -- Each line is a debit or a credit, never both.
@@ -56,4 +58,33 @@ CREATE TABLE journal_lines (
     credit_cents INTEGER NOT NULL DEFAULT 0,
     CHECK (debit_cents >= 0 AND credit_cents >= 0),
     CHECK ((debit_cents = 0) != (credit_cents = 0))
+);
+
+-- Posted entries never change. These triggers stop any UPDATE or DELETE.
+CREATE TRIGGER journal_entries_no_update BEFORE UPDATE ON journal_entries
+BEGIN SELECT RAISE(ABORT, 'posted entries never change'); END;
+
+CREATE TRIGGER journal_entries_no_delete BEFORE DELETE ON journal_entries
+BEGIN SELECT RAISE(ABORT, 'posted entries never change'); END;
+
+CREATE TRIGGER journal_lines_no_update BEFORE UPDATE ON journal_lines
+BEGIN SELECT RAISE(ABORT, 'posted entries never change'); END;
+
+CREATE TRIGGER journal_lines_no_delete BEFORE DELETE ON journal_lines
+BEGIN SELECT RAISE(ABORT, 'posted entries never change'); END;
+
+-- One approved accrual. UNIQUE means a vendor can have only one per period,
+-- so approving twice can never post twice.
+-- message_ids and bill_ids are the records it came from, like "M-4" or "M-1,M-2".
+CREATE TABLE accruals (
+    id                INTEGER PRIMARY KEY,
+    vendor_id         INTEGER NOT NULL REFERENCES vendors(id),
+    period            TEXT NOT NULL,
+    amount_cents      INTEGER NOT NULL,
+    as_of             TEXT NOT NULL,
+    message_ids       TEXT NOT NULL,
+    bill_ids          TEXT NOT NULL,
+    accrual_entry_id  INTEGER NOT NULL REFERENCES journal_entries(id),
+    reversal_entry_id INTEGER NOT NULL REFERENCES journal_entries(id),
+    UNIQUE (vendor_id, period)
 );

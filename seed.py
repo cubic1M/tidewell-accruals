@@ -5,6 +5,7 @@ Run it with:  python seed.py
 import os
 
 from db import DB_PATH, connect
+from ledger import post_entry
 
 
 def seed(con):
@@ -40,17 +41,10 @@ def seed(con):
         con.execute("INSERT INTO bills VALUES (?, ?, ?, ?, ?, ?)", bill)
 
         # Book the bill: debit Vendor Expenses, credit Accounts Payable.
-        entry = con.execute(
-            "INSERT INTO journal_entries (entry_date, memo, bill_id) VALUES (?, ?, ?)",
-            (booked_date, "Bill " + bill_id, bill_id),
-        )
-        con.execute(
-            "INSERT INTO journal_lines (entry_id, account_code, debit_cents) VALUES (?, 6000, ?)",
-            (entry.lastrowid, amount_cents),
-        )
-        con.execute(
-            "INSERT INTO journal_lines (entry_id, account_code, credit_cents) VALUES (?, 2000, ?)",
-            (entry.lastrowid, amount_cents),
+        post_entry(
+            con, booked_date, "Bill " + bill_id,
+            [(6000, amount_cents, 0), (2000, 0, amount_cents)],
+            bill_id=bill_id,
         )
 
     # id, vendor_id, received_at, sender, body, period, hours_x100, signed_off_date

@@ -6,7 +6,7 @@ from datetime import datetime
 
 from fastapi import FastAPI, HTTPException
 
-from accruals import propose
+from accruals import CannotApprove, approve, propose
 from db import connect
 
 app = FastAPI()
@@ -58,5 +58,20 @@ def accruals(period: str, as_of: datetime):
         return propose(con, period, as_of)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error))
+    finally:
+        con.close()
+
+
+@app.post("/periods/{period}/accruals/{vendor_id}/approve")
+def approve_accrual(period: str, vendor_id: int, as_of: datetime):
+    con = connect()
+    try:
+        return approve(con, vendor_id, period, as_of)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+    except LookupError as error:
+        raise HTTPException(status_code=404, detail=str(error))
+    except CannotApprove as error:
+        raise HTTPException(status_code=409, detail=str(error))
     finally:
         con.close()

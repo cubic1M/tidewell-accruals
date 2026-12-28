@@ -1,5 +1,12 @@
-"""Works out what to accrue for each vendor. It only proposes. It posts nothing."""
-from datetime import datetime
+"""Works out what to accrue for each vendor, and posts it when a person approves."""
+import calendar
+from datetime import date, datetime, timedelta
+
+from ledger import post_entry
+
+
+class CannotApprove(Exception):
+    """The proposal is not an "accrue", so there is nothing to post."""
 
 
 def money(cents):
@@ -17,6 +24,7 @@ def propose(con, period, as_of):
 
 def propose_vendor(con, vendor, period, as_of):
     row = {
+        "vendor_id": vendor["id"],
         "vendor": vendor["name"],
         "status": "review",
         "amount_cents": None,
@@ -75,3 +83,45 @@ def propose_vendor(con, vendor, period, as_of):
     else:
         row["detail"] = "bills are more than the cost"
     return row
+
+
+def approve(con, vendor_id, period, as_of):
+    """Post the accrual and its reversal for one vendor. Return the accruals row."""
+    # Work out the amount again here. The caller never sends an amount.
+    rows = [row for row in propose(con, period, as_of) if row["vendor_id"] == vendor_id]
+    if not rows:
+        raise LookupError("vendor not found")
+    row = rows[0]
+
+    # Already approved? Post nothing new and return what is there.
+    find = "SELECT * FROM accruals WHERE vendor_id = ? AND period = ?"
+    existing = con.execute(find, (vendor_id, period)).fetchone()
+    if existing:
+        return dict(existing)
+
+    if row["status"] != "accrue":
+        raise CannotApprove(row["status"] + ": " + row["detail"])
+
+    # The last day of the period, and the day after it.
+    year, month = int(period[:4]), int(period[5:])
+    last_day = date(year, month, calendar.monthrange(year, month)[1])
+    next_day = last_day + timedelta(days=1)
+    amount = row["amount_cents"]
+
+    with con:  # one transaction: everything is saved, or nothing is
+        accrual_id = post_entry(
+            con, last_day.isoformat(), f"Accrual {period} {row['vendor']}",
+            [(6000, amount, 0), (2100, 0, amount)],
+        )
+        reversal_id = post_entry(
+            con, next_day.isoformat(), f"Reversal of accrual {period} {row['vendor']}",
+            [(2100, amount, 0), (6000, 0, amount)],
+            reverses_entry_id=accrual_id,
+        )
+        con.execute(
+            "INSERT INTO accruals (vendor_id, period, amount_cents, as_of, message_ids,"
+            " bill_ids, accrual_entry_id, reversal_entry_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (vendor_id, period, amount, as_of.isoformat(), ",".join(row["message_ids"]),
+             ",".join(row["bill_ids"]), accrual_id, reversal_id),
+        )
+    return dict(con.execute(find, (vendor_id, period)).fetchone())
