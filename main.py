@@ -2,8 +2,11 @@
 
 Run it with:  uvicorn main:app --reload
 """
-from fastapi import FastAPI
+from datetime import datetime
 
+from fastapi import FastAPI, HTTPException
+
+from accruals import propose
 from db import connect
 
 app = FastAPI()
@@ -46,3 +49,14 @@ def journal():
         JOIN journal_lines l ON l.entry_id = e.id
         ORDER BY e.id, l.id
     """)
+
+
+@app.get("/periods/{period}/accruals")
+def accruals(period: str, as_of: datetime):
+    con = connect()
+    try:
+        return propose(con, period, as_of)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+    finally:
+        con.close()
