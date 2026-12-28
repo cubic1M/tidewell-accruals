@@ -1,4 +1,4 @@
-"""The web app. For now it only shows what is in the database.
+"""The web app: the demo page and the endpoints behind it.
 
 Run it with:  uvicorn main:app --reload
 """
@@ -7,6 +7,7 @@ from datetime import date, datetime
 from typing import Optional
 
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from accruals import CannotApprove, add_message, approve, propose
@@ -110,3 +111,13 @@ def post_message(message: NewMessage):
         raise HTTPException(status_code=400, detail=str(error))
     finally:
         con.close()
+
+
+@app.get("/")
+def home():
+    return FileResponse("index.html")
+
+
+@app.get("/accruals")
+def approved_accruals():
+    return rows("SELECT * FROM accruals")

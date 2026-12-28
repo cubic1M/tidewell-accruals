@@ -1,0 +1,129 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Tidewell accruals</title>
+<style>
+  body { font-family: sans-serif; margin: 2em; }
+  table { border-collapse: collapse; margin-bottom: 1em; }
+  th, td { border: 1px solid #ccc; padding: 4px 10px; text-align: left; }
+  th { background: #eee; }
+  #error { color: red; font-weight: bold; }
+  .side { display: flex; gap: 2em; }
+</style>
+
+<h1>Tidewell Labs: September accruals</h1>
+<p>
+  As of <input id="asOf" size="28" value="2026-10-07T12:00-04:00">
+  <button onclick="run(refresh)">Load</button>
+</p>
+<p id="error"></p>
+
+<h2>Proposals</h2>
+<table id="proposals"></table>
+
+<h2>Trial balance</h2>
+<div class="side">
+  <div><h3>September 30</h3><table id="sep30"></table></div>
+  <div><h3>October 1</h3><table id="oct1"></table></div>
+</div>
+
+<h2>Journal</h2>
+<table id="journal"></table>
+
+<script>
+const PERIOD = "2026-09";
+
+// Whole cents to text, like 1822500 -> "18,225.00". No decimal math.
+function dollars(cents) {
+  return Math.floor(cents / 100).toLocaleString("en-US") + "." + String(cents % 100).padStart(2, "0");
+}
+
+// The as_of box, made safe to put in a URL (":" and "+" get encoded).
+function asOf() {
+  return encodeURIComponent(document.getElementById("asOf").value);
+}
+
+// Call the server. If it answers with an error, throw it.
+async function getJson(url, options) {
+  const response = await fetch(url, options);
+  const data = await response.json();
+  if (!response.ok) {
+    throw new Error(typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail));
+  }
+  return data;
+}
+
+// Replace a table's contents. A cell can be text or a button.
+function fill(id, headers, rows) {
+  const table = document.getElementById(id);
+  table.innerHTML = "";
+  const head = table.insertRow();
+  for (const header of headers) {
+    const th = document.createElement("th");
+    th.textContent = header;
+    head.appendChild(th);
+  }
+  for (const cells of rows) {
+    const tr = table.insertRow();
+    for (const cell of cells) {
+      const td = tr.insertCell();
+      if (cell instanceof Node) td.appendChild(cell);
+      else td.textContent = cell;
+    }
+  }
+}
+
+// Run an action. If anything fails, show the error on the page.
+async function run(action) {
+  const error = document.getElementById("error");
+  error.textContent = "";
+  try {
+    await action();
+  } catch (problem) {
+    error.textContent = "Error: " + problem.message;
+  }
+}
+
+async function approve(vendorId) {
+  await getJson(`/periods/${PERIOD}/accruals/${vendorId}/approve?as_of=${asOf()}`, { method: "POST" });
+  await refresh();
+}
+
+async function trialBalance(id, date) {
+  const result = await getJson(`/trial-balance?date=${date}`);
+  const rows = result.accounts.map(a => [a.code + " " + a.name, dollars(a.debit_cents), dollars(a.credit_cents)]);
+  rows.push(["Total", dollars(result.total_debits_cents), dollars(result.total_credits_cents)]);
+  fill(id, ["Account", "Debit", "Credit"], rows);
+}
+
+// Load everything again from the server.
+async function refresh() {
+  const proposals = await getJson(`/periods/${PERIOD}/accruals?as_of=${asOf()}`);
+  const posted = await getJson("/accruals");
+
+  fill("proposals", ["Vendor", "Status", "Amount", "Math", "Reason", "Messages", "Bills", ""],
+    proposals.map(p => {
+      let action = "";
+      if (posted.some(a => a.vendor_id === p.vendor_id && a.period === PERIOD)) {
+        action = "Posted";
+      } else if (p.status === "accrue") {
+        action = document.createElement("button");
+        action.textContent = "Approve";
+        action.onclick = () => run(() => approve(p.vendor_id));
+      }
+      const amount = p.amount_cents === null ? "" : dollars(p.amount_cents);
+      return [p.vendor, p.status, amount, p.math, p.detail,
+              p.message_ids.join(", "), p.bill_ids.join(", "), action];
+    }));
+
+  await trialBalance("sep30", "2026-09-30");
+  await trialBalance("oct1", "2026-10-01");
+
+  const journal = await getJson("/journal");
+  fill("journal", ["Date", "Memo", "Account", "Debit", "Credit"],
+    journal.map(line => [line.entry_date, line.memo, line.account_code,
+                         line.debit_cents ? dollars(line.debit_cents) : "",
+                         line.credit_cents ? dollars(line.credit_cents) : ""]));
+}
+
+run(refresh);
+</script>
