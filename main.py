@@ -2,12 +2,13 @@
 
 Run it with:  uvicorn main:app --reload
 """
-from datetime import datetime
+from datetime import date, datetime
 
 from fastapi import FastAPI, HTTPException
 
 from accruals import CannotApprove, approve, propose
 from db import connect
+from ledger import trial_balance
 
 app = FastAPI()
 
@@ -75,3 +76,11 @@ def approve_accrual(period: str, vendor_id: int, as_of: datetime):
         raise HTTPException(status_code=409, detail=str(error))
     finally:
         con.close()
+
+
+@app.get("/trial-balance")
+def get_trial_balance(date: date):
+    con = connect()
+    result = trial_balance(con, date.isoformat())
+    con.close()
+    return result

@@ -6,11 +6,13 @@ import pytest
 
 from accruals import CannotApprove, approve, propose
 from db import connect
-from ledger import post_entry
+from ledger import post_entry, trial_balance
 from seed import seed
 
 OCT_7_NOON = datetime.fromisoformat("2026-10-07T12:00-04:00")
+BRIGHTLINE = 1
 HALE = 2
+MIRA = 3
 COPPERLINE = 4
 
 
@@ -117,3 +119,26 @@ def test_a_posted_entry_cannot_be_edited_or_deleted():
     ]:
         with pytest.raises(sqlite3.DatabaseError):
             con.execute(sql)
+
+
+# ---- Trial balance ----
+
+def test_trial_balance_after_approving_all_three():
+    con = fresh_db()
+    for vendor_id in [BRIGHTLINE, HALE, MIRA]:
+        approve(con, vendor_id, "2026-09", OCT_7_NOON)
+
+    def balances(on_date):
+        result = trial_balance(con, on_date)
+        assert result["total_debits_cents"] == result["total_credits_cents"]
+        return {a["code"]: (a["debit_cents"], a["credit_cents"]) for a in result["accounts"]}
+
+    sep_30 = balances("2026-09-30")
+    assert sep_30[6000] == (6836500, 0)
+    assert sep_30[2000] == (0, 1425000)
+    assert sep_30[2100] == (0, 5411500)
+
+    oct_1 = balances("2026-10-01")
+    assert oct_1[6000] == (1425000, 0)
+    assert oct_1[2000] == (0, 1425000)
+    assert oct_1[2100] == (0, 0)

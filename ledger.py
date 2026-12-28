@@ -22,3 +22,36 @@ def post_entry(con, entry_date, memo, lines, bill_id=None, reverses_entry_id=Non
             (entry.lastrowid, account_code, debit_cents, credit_cents),
         )
     return entry.lastrowid
+
+
+def trial_balance(con, on_date):
+    """Every account's balance from all lines dated on or before on_date ('2026-09-30')."""
+    rows = con.execute(
+        """
+        SELECT a.code, a.name,
+               COALESCE(SUM(l.debit_cents), 0) AS debits,
+               COALESCE(SUM(l.credit_cents), 0) AS credits
+        FROM accounts a
+        LEFT JOIN journal_lines l ON l.account_code = a.code
+             AND l.entry_id IN (SELECT id FROM journal_entries WHERE entry_date <= ?)
+        GROUP BY a.code
+        ORDER BY a.code
+        """,
+        (on_date,),
+    ).fetchall()
+
+    accounts = []
+    for row in rows:
+        net = row["debits"] - row["credits"]  # above zero is a debit balance
+        accounts.append({
+            "code": row["code"],
+            "name": row["name"],
+            "debit_cents": max(net, 0),
+            "credit_cents": max(-net, 0),
+        })
+    return {
+        "date": on_date,
+        "accounts": accounts,
+        "total_debits_cents": sum(a["debit_cents"] for a in accounts),
+        "total_credits_cents": sum(a["credit_cents"] for a in accounts),
+    }
