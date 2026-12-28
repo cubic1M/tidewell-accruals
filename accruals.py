@@ -125,3 +125,21 @@ def approve(con, vendor_id, period, as_of):
              ",".join(row["bill_ids"]), accrual_id, reversal_id),
         )
     return dict(con.execute(find, (vendor_id, period)).fetchone())
+
+
+def add_message(con, id, vendor_id, received_at, sender, body, period,
+                hours_x100=None, signed_off_date=None):
+    """Save a new message. It must be newer than every message already saved,
+    so an old as_of can never start seeing something new."""
+    if received_at.tzinfo is None:
+        raise ValueError("received_at must include a timezone")
+    saved = con.execute("SELECT received_at FROM messages").fetchall()
+    newest = max(datetime.fromisoformat(row["received_at"]) for row in saved)
+    if received_at <= newest:
+        raise ValueError("received_at must be later than the newest saved message")
+    with con:
+        con.execute(
+            "INSERT INTO messages VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (id, vendor_id, received_at.isoformat(), sender, body, period,
+             hours_x100, signed_off_date),
+        )

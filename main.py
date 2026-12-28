@@ -2,11 +2,14 @@
 
 Run it with:  uvicorn main:app --reload
 """
+import sqlite3
 from datetime import date, datetime
+from typing import Optional
 
 from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel
 
-from accruals import CannotApprove, approve, propose
+from accruals import CannotApprove, add_message, approve, propose
 from db import connect
 from ledger import trial_balance
 
@@ -84,3 +87,26 @@ def get_trial_balance(date: date):
     result = trial_balance(con, date.isoformat())
     con.close()
     return result
+
+
+class NewMessage(BaseModel):
+    id: str
+    vendor_id: int
+    received_at: datetime
+    sender: str
+    body: str
+    period: str
+    hours_x100: Optional[int] = None
+    signed_off_date: Optional[str] = None
+
+
+@app.post("/messages")
+def post_message(message: NewMessage):
+    con = connect()
+    try:
+        add_message(con, **message.model_dump())
+        return message
+    except (ValueError, sqlite3.IntegrityError) as error:  # bad time, duplicate id, unknown vendor
+        raise HTTPException(status_code=400, detail=str(error))
+    finally:
+        con.close()

@@ -4,7 +4,7 @@ from datetime import datetime
 
 import pytest
 
-from accruals import CannotApprove, approve, propose
+from accruals import CannotApprove, add_message, approve, propose
 from db import connect
 from ledger import post_entry, trial_balance
 from seed import seed
@@ -142,3 +142,27 @@ def test_trial_balance_after_approving_all_three():
     assert oct_1[6000] == (1425000, 0)
     assert oct_1[2000] == (0, 1425000)
     assert oct_1[2100] == (0, 0)
+
+
+# ---- New messages ----
+
+def hale_at(con, as_of_text):
+    rows = propose(con, "2026-09", datetime.fromisoformat(as_of_text))
+    return rows[HALE - 1]
+
+
+def test_a_new_message_does_not_change_an_old_as_of():
+    con = fresh_db()
+    oct_8_9am = datetime.fromisoformat("2026-10-08T09:00-04:00")
+    add_message(con, "M-5", HALE, oct_8_9am, "Tom Hale", "September was 50.0 hours.", "2026-09", 5000)
+
+    assert hale_at(con, "2026-10-07T12:00-04:00")["amount_cents"] == 1822500
+    assert hale_at(con, "2026-10-08T12:00-04:00")["amount_cents"] == 2250000
+    assert hale_at(con, "2026-10-08T12:00-04:00")["message_ids"] == ["M-5"]
+
+
+def test_a_message_with_no_timezone_or_an_old_time_is_rejected():
+    con = fresh_db()
+    for bad_time in ["2026-10-08T09:00", "2026-10-06T09:00-04:00"]:
+        with pytest.raises(ValueError):
+            add_message(con, "M-5", HALE, datetime.fromisoformat(bad_time), "Tom Hale", "x", "2026-09", 5000)
